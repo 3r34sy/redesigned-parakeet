@@ -1,0 +1,145 @@
+name: T t G D
+
+on:
+  workflow_dispatch:
+    inputs:
+      magnet:
+        required: true
+        type: string
+      drive_folder:
+        required: false
+        default: "Trnt"
+        type: string
+      chat_id:
+        required: true
+        type: string
+
+jobs:
+  download-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Free Disk Space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h
+
+      - name: Install Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq transmission-cli transmission-daemon rclone
+          sudo systemctl stop transmission-daemon 2>/dev/null || true
+
+      - name: Notify Start
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          DRIVE_FOLDER: ${{ inputs.drive_folder }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_TOKEN" ]; then
+            exit 0
+          fi
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            -d "disable_web_page_preview=true" \
+            --data-urlencode "text=⬇️ <b>Download Started</b>
+
+• <b>Target Folder:</b> <code>${DRIVE_FOLDER}</code>
+• <a href=\"${RUN_URL}\">View Workflow Logs</a>" > /dev/null
+
+      - name: Download Trnt
+        env:
+          MAGNET: ${{ inputs.magnet }}
+        run: |
+          mkdir -p "$PWD/downloads" "$PWD/incomplete"
+          transmission-daemon --foreground \
+            --config-dir "$HOME/.config/transmission-daemon" \
+            --download-dir "$PWD/downloads" \
+            --incomplete-dir "$PWD/incomplete" \
+            --allowed "127.0.0.1" \
+            --no-watch-dir &
+          DAEMON_PID=$!
+
+          for i in $(seq 1 15); do
+            if transmission-remote -l >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          transmission-remote -a "$MAGNET"
+
+          STALL_SECONDS=0
+          LAST_HAVE=""
+          while true; do
+            INFO=$(transmission-remote -t 1 -i 2>/dev/null || true)
+            PERCENT=$(echo "$INFO" | awk -F': ' '/Percent Done:/ {print $2}')
+            STATE=$(echo "$INFO" | awk -F': ' '/State:/ {print $2}')
+            HAVE=$(echo "$INFO" | awk -F': ' '/Have:/ {print $2}')
+
+            echo "Status: $STATE | Progress: $PERCENT | Have: $HAVE"
+
+            if [ "$PERCENT" = "100%" ] && [[ "$STATE" == "Seeding" || "$STATE" == "Finished" || "$STATE" == "Idle" || "$STATE" == "Stopped" ]]; then
+              break
+            fi
+
+            if [ -n "$HAVE" ] && [ "$HAVE" = "$LAST_HAVE" ]; then
+              STALL_SECONDS=$((STALL_SECONDS + 10))
+            else
+              STALL_SECONDS=0
+              LAST_HAVE="$HAVE"
+            fi
+
+            if [ "$STALL_SECONDS" -ge 300 ]; then
+              echo "Error: Download stalled with no progress for 300s."
+              kill "$DAEMON_PID" 2>/dev/null || true
+              exit 1
+            fi
+
+            sleep 10
+          done
+
+          kill "$DAEMON_PID" 2>/dev/null || true
+          wait "$DAEMON_PID" 2>/dev/null || true
+
+      - name: Configure rclone & Upload
+        env:
+          RCLONE_CONF_BASE64: ${{ secrets.RCLONE_CONF_BASE64 }}
+          DRIVE_FOLDER: ${{ inputs.drive_folder }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONF_BASE64" | tr -d '[:space:]' | base64 -d > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+          rclone copy ./downloads "gdrive:${DRIVE_FOLDER}" --transfers 5 --drive-chunk-size 128M --stats-one-line
+
+      - name: Notify Result
+        if: always()
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          DRIVE_FOLDER: ${{ inputs.drive_folder }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_TOKEN" ]; then
+            exit 0
+          fi
+          if [ "$JOB_STATUS" = "success" ]; then
+            MSG="✅ <b>Upload Complete!</b>
+
+• <b>Google Drive Folder:</b> <code>${DRIVE_FOLDER}</code>
+• <a href=\"${RUN_URL}\">View Workflow Logs</a>"
+          else
+            MSG="❌ <b>Job Failed (Status: ${JOB_STATUS})</b>
+
+• <a href=\"${RUN_URL}\">Check Workflow Logs</a>"
+          fi
+
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+            -d "chat_id=${CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            -d "disable_web_page_preview=true" \
+            --data-urlencode "text=${MSG}" > /dev/null
