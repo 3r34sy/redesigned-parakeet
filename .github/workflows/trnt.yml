@@ -1,4 +1,5 @@
 name: T t G D
+
 on:
   workflow_dispatch:
     inputs:
@@ -51,7 +52,7 @@ jobs:
         env:
           MAGNET: ${{ inputs.magnet }}
         run: |
-          mkdir -p "$PWD/downloads" "$PWD/incomplete"
+          mkdir -p "$PWD/downloads" "$PWD/incomplete" "$HOME/.config/transmission-daemon"
           transmission-daemon --foreground \
             --config-dir "$HOME/.config/transmission-daemon" \
             --download-dir "$PWD/downloads" \
