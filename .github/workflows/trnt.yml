@@ -1,5 +1,4 @@
 name: T t G D
-
 on:
   workflow_dispatch:
     inputs:
@@ -41,14 +40,12 @@ jobs:
           if [ -z "$TELEGRAM_TOKEN" ]; then
             exit 0
           fi
+          MSG=$(printf '⬇️ <b>Download Started</b>\n\n• <b>Target Folder:</b> <code>%s</code>\n• <a href="%s">View Workflow Logs</a>' "$DRIVE_FOLDER" "$RUN_URL")
           curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
             -d "chat_id=${CHAT_ID}" \
             -d "parse_mode=HTML" \
             -d "disable_web_page_preview=true" \
-            --data-urlencode "text=⬇️ <b>Download Started</b>
-
-• <b>Target Folder:</b> <code>${DRIVE_FOLDER}</code>
-• <a href=\"${RUN_URL}\">View Workflow Logs</a>" > /dev/null
+            --data-urlencode "text=${MSG}" > /dev/null
 
       - name: Download Trnt
         env:
@@ -128,14 +125,9 @@ jobs:
             exit 0
           fi
           if [ "$JOB_STATUS" = "success" ]; then
-            MSG="✅ <b>Upload Complete!</b>
-
-• <b>Google Drive Folder:</b> <code>${DRIVE_FOLDER}</code>
-• <a href=\"${RUN_URL}\">View Workflow Logs</a>"
+            MSG=$(printf '✅ <b>Upload Complete!</b>\n\n• <b>Google Drive Folder:</b> <code>%s</code>\n• <a href="%s">View Workflow Logs</a>' "$DRIVE_FOLDER" "$RUN_URL")
           else
-            MSG="❌ <b>Job Failed (Status: ${JOB_STATUS})</b>
-
-• <a href=\"${RUN_URL}\">Check Workflow Logs</a>"
+            MSG=$(printf '❌ <b>Job Failed (Status: %s)</b>\n\n• <a href="%s">Check Workflow Logs</a>' "$JOB_STATUS" "$RUN_URL")
           fi
 
           curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
